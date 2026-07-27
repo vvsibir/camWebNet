@@ -84,7 +84,7 @@ static class Program
                 services.AddSingleton<ICameraService, CameraService>();
                 services.AddSingleton<IStreamServer, StreamServer>();
                 services.AddSingleton<TrayIconService>();
-                services.AddSingleton<VideoStreamHostedService>();
+                services.AddHostedService<VideoStreamHostedService>();
             })
             .ConfigureLogging((context, logging) =>
             {

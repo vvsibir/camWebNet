@@ -44,23 +44,12 @@ public class StreamServer : IStreamServer, IDisposable
     {
         _running = true;
         _listener = new HttpListener();
-        _listener.Prefixes.Add($"http://+:{_settings.Port}/");
-        try
-        {
-            _listener.Start();
-            _logger.LogInformation("HTTP server started on port {Port}", _settings.Port);
+        _listener.Prefixes.Add($"http://localhost:{_settings.Port}/");
+        _listener.Start();
+        _logger.LogInformation("HTTP server started on http://localhost:{Port}", _settings.Port);
 
-            var ip = GetLocalIpAddress();
-            _logger.LogInformation("Stream available at http://{Ip}:{Port}", ip, _settings.Port);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to start HTTP listener on port {Port}", _settings.Port);
-            _listener = new HttpListener();
-            _listener.Prefixes.Add($"http://localhost:{_settings.Port}/");
-            _listener.Start();
-            _logger.LogInformation("HTTP server started on http://localhost:{Port}", _settings.Port);
-        }
+        var ip = GetLocalIpAddress();
+        _logger.LogInformation("Stream available at http://{Ip}:{Port}", ip, _settings.Port);
 
         _serverThread = new Thread(AcceptLoop) { IsBackground = true, Name = "HttpServer" };
         _serverThread.Start();
