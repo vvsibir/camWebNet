@@ -21,8 +21,15 @@ public class CameraService : ICameraService, IDisposable
 
     private VideoWriter? _writer;
     private DateTime _segmentStart;
-    private string? _currentFolder;
     private static readonly string RecordingsRoot = Path.Combine(AppContext.BaseDirectory, "Recordings");
+
+    private static readonly int[] Codecs = [
+        VideoWriter.FourCC('M', 'J', 'P', 'G'),
+        VideoWriter.FourCC('X', 'V', 'I', 'D'),
+        VideoWriter.FourCC('M', 'P', '4', '2'),
+        VideoWriter.FourCC('D', 'I', 'V', '3'),
+        VideoWriter.FourCC('I', '4', '2', '0')
+    ];
 
     public bool IsRunning => _running;
     public bool IsConnected => _connected;
@@ -52,6 +59,9 @@ public class CameraService : ICameraService, IDisposable
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        _logger.LogInformation("Recording enabled: {Enabled}, segment: {Min} min",
+            _settings.RecordingEnabled, _settings.RecordingSegmentMinutes);
+
         _running = true;
         ListCameras();
         _captureThread = new Thread(CaptureLoop) { IsBackground = true, Name = "CameraCapture" };
@@ -139,10 +149,12 @@ public class CameraService : ICameraService, IDisposable
 
         try
         {
-            EnsureWriterOpen();
+            EnsureWriterOpen(frame);
             if (_writer != null && _writer.IsOpened())
             {
-                _writer.Write(frame);
+                var writeFrame = EnsureBgr(frame);
+                _writer.Write(writeFrame);
+                if (writeFrame != frame) writeFrame.Dispose();
 
                 if (DateTime.UtcNow - _segmentStart >= TimeSpan.FromMinutes(_settings.RecordingSegmentMinutes))
                 {
@@ -158,7 +170,25 @@ public class CameraService : ICameraService, IDisposable
         }
     }
 
-    private void EnsureWriterOpen()
+    private static Mat EnsureBgr(Mat frame)
+    {
+        if (frame.Channels() == 3) return frame;
+        if (frame.Channels() == 1)
+        {
+            var bgr = new Mat();
+            Cv2.CvtColor(frame, bgr, ColorConversionCodes.GRAY2BGR);
+            return bgr;
+        }
+        if (frame.Channels() == 4)
+        {
+            var bgr = new Mat();
+            Cv2.CvtColor(frame, bgr, ColorConversionCodes.BGRA2BGR);
+            return bgr;
+        }
+        return frame;
+    }
+
+    private void EnsureWriterOpen(Mat frame)
     {
         if (_writer != null && _writer.IsOpened()) return;
 
@@ -171,32 +201,43 @@ public class CameraService : ICameraService, IDisposable
         var path = Path.Combine(folder, filename);
 
         var fps = Math.Max(_settings.Fps, 1);
-        var fourCC = FourCC.MJPG;
-        var size = new OpenCvSharp.Size(_settings.ResolutionWidth, _settings.ResolutionHeight);
+        var size = new OpenCvSharp.Size(frame.Width, frame.Height);
 
-        try
+        if (size.Width <= 0 || size.Height <= 0)
         {
-            _writer = new VideoWriter(path, fourCC, fps, size, true);
-            if (_writer.IsOpened())
+            size = new OpenCvSharp.Size(_settings.ResolutionWidth, _settings.ResolutionHeight);
+        }
+
+        foreach (var codec in Codecs)
+        {
+            try
             {
-                _segmentStart = DateTime.UtcNow;
-                _currentFolder = folder;
-                _logger.LogInformation("Recording started: {Path}, {Width}x{Height} @ {Fps} FPS, segment {Minutes} min",
-                    path, size.Width, size.Height, fps, _settings.RecordingSegmentMinutes);
+                var writer = new VideoWriter(path, codec, fps, size, true);
+                if (writer.IsOpened())
+                {
+                    _writer = writer;
+                    _segmentStart = DateTime.UtcNow;
+                    _logger.LogInformation("Recording started: {Path}, {W}x{H} @ {Fps} FPS, codec {Codec}, segment {Min} min",
+                        path, size.Width, size.Height, fps, CodecName(codec), _settings.RecordingSegmentMinutes);
+                    return;
+                }
+                writer.Dispose();
             }
-            else
+            catch (Exception ex)
             {
-                _logger.LogWarning("Failed to open VideoWriter for {Path}", path);
-                _writer?.Dispose();
-                _writer = null;
+                _logger.LogDebug("Codec {Codec} failed: {Msg}", CodecName(codec), ex.Message);
             }
         }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to create VideoWriter at {Path}", path);
-            _writer?.Dispose();
-            _writer = null;
-        }
+
+        _logger.LogWarning("All codecs failed to open VideoWriter at {Path}", path);
+        _writer = null;
+    }
+
+    private static string CodecName(int fourCC)
+    {
+        var b = BitConverter.GetBytes(fourCC);
+        if (b.Length < 4) return fourCC.ToString();
+        return $"{(char)b[0]}{(char)b[1]}{(char)b[2]}{(char)b[3]}";
     }
 
     private void CloseWriter()
