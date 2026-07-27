@@ -36,18 +36,17 @@ public class CameraService : ICameraService, IDisposable
 
     public void ListCameras()
     {
-        _logger.LogInformation("Scanning for available cameras...");
-        for (int i = 0; i < 10; i++)
+        _logger.LogInformation("Using camera device index {Index}", _settings.DeviceIndex);
+        using var test = VideoCapture.FromCamera(_settings.DeviceIndex);
+        if (test.IsOpened())
         {
-            using var test = VideoCapture.FromCamera(i);
-            if (test.IsOpened())
-            {
-                var width = test.FrameWidth;
-                var height = test.FrameHeight;
-                var fps = test.Fps;
-                _logger.LogInformation("Camera {Index}: {Width}x{Height} @ {Fps} FPS", i, width, height, fps);
-                test.Release();
-            }
+            _logger.LogInformation("Camera {Index}: {Width}x{Height} @ {Fps} FPS",
+                _settings.DeviceIndex, test.FrameWidth, test.FrameHeight, test.Fps);
+            test.Release();
+        }
+        else
+        {
+            _logger.LogWarning("Camera at index {Index} not found or unavailable", _settings.DeviceIndex);
         }
     }
 
