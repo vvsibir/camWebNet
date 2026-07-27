@@ -19,6 +19,11 @@ public class CameraService : ICameraService, IDisposable
     private int _reconnectAttempts;
     private const int MaxReconnectAttempts = 10;
 
+    private VideoWriter? _writer;
+    private DateTime _segmentStart;
+    private string? _currentFolder;
+    private static readonly string RecordingsRoot = Path.Combine(AppContext.BaseDirectory, "Recordings");
+
     public bool IsRunning => _running;
     public bool IsConnected => _connected;
     public event Action<bool>? ConnectionStateChanged;
@@ -61,6 +66,7 @@ public class CameraService : ICameraService, IDisposable
         _captureThread?.Join(TimeSpan.FromSeconds(2));
         lock (_frameLock)
         {
+            CloseWriter();
             _capture?.Release();
             _capture?.Dispose();
             _capture = null;
@@ -110,6 +116,8 @@ public class CameraService : ICameraService, IDisposable
                         }
                     }
 
+                    WriteFrame(frame);
+
                     var delayMs = 1000 / Math.Max(quality, 1);
                     Thread.Sleep(delayMs);
                 }
@@ -126,12 +134,100 @@ public class CameraService : ICameraService, IDisposable
         }
     }
 
+    private void WriteFrame(Mat frame)
+    {
+        if (!_settings.RecordingEnabled) return;
+
+        try
+        {
+            EnsureWriterOpen();
+            if (_writer != null && _writer.IsOpened())
+            {
+                _writer.Write(frame);
+
+                if (DateTime.UtcNow - _segmentStart >= TimeSpan.FromMinutes(_settings.RecordingSegmentMinutes))
+                {
+                    _logger.LogInformation("Recording segment finished, starting new segment");
+                    CloseWriter();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error writing video frame");
+            CloseWriter();
+        }
+    }
+
+    private void EnsureWriterOpen()
+    {
+        if (_writer != null && _writer.IsOpened()) return;
+
+        var now = DateTime.Now;
+        var dateFolder = now.ToString("yyyy-MM-dd");
+        var folder = Path.Combine(RecordingsRoot, dateFolder);
+        Directory.CreateDirectory(folder);
+
+        var filename = $"{now:HH-mm-ss}.avi";
+        var path = Path.Combine(folder, filename);
+
+        var fps = Math.Max(_settings.Fps, 1);
+        var fourCC = FourCC.MJPG;
+        var size = new OpenCvSharp.Size(_settings.ResolutionWidth, _settings.ResolutionHeight);
+
+        try
+        {
+            _writer = new VideoWriter(path, fourCC, fps, size, true);
+            if (_writer.IsOpened())
+            {
+                _segmentStart = DateTime.UtcNow;
+                _currentFolder = folder;
+                _logger.LogInformation("Recording started: {Path}, {Width}x{Height} @ {Fps} FPS, segment {Minutes} min",
+                    path, size.Width, size.Height, fps, _settings.RecordingSegmentMinutes);
+            }
+            else
+            {
+                _logger.LogWarning("Failed to open VideoWriter for {Path}", path);
+                _writer?.Dispose();
+                _writer = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to create VideoWriter at {Path}", path);
+            _writer?.Dispose();
+            _writer = null;
+        }
+    }
+
+    private void CloseWriter()
+    {
+        try
+        {
+            if (_writer != null)
+            {
+                if (_writer.IsOpened())
+                    _writer.Release();
+                _writer.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error closing video writer");
+        }
+        finally
+        {
+            _writer = null;
+        }
+    }
+
     private void EnsureCameraOpen()
     {
         if (_capture == null || !_capture.IsOpened())
         {
             lock (_frameLock)
             {
+                CloseWriter();
                 _capture?.Release();
                 _capture?.Dispose();
                 _capture = VideoCapture.FromCamera(_settings.DeviceIndex);
@@ -172,6 +268,7 @@ public class CameraService : ICameraService, IDisposable
         _logger.LogWarning("Camera disconnected. Reconnect attempt {Attempt}/{Max}", _reconnectAttempts, MaxReconnectAttempts);
         lock (_frameLock)
         {
+            CloseWriter();
             _capture?.Release();
             _capture?.Dispose();
             _capture = null;
