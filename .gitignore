@@ -18,3 +18,7 @@ nupkg/
 Thumbs.db
 .DS_Store
 Desktop.ini
+
+## Node (not a JS project)
+package-lock.json
+node_modules/
