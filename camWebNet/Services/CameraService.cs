@@ -24,9 +24,9 @@ public class CameraService : ICameraService, IDisposable
     private static readonly string RecordingsRoot = Path.Combine(AppContext.BaseDirectory, "Recordings");
 
     private static readonly int[] Codecs = [
+        VideoWriter.FourCC('M', 'P', '4', '2'),
         VideoWriter.FourCC('M', 'J', 'P', 'G'),
         VideoWriter.FourCC('X', 'V', 'I', 'D'),
-        VideoWriter.FourCC('M', 'P', '4', '2'),
         VideoWriter.FourCC('D', 'I', 'V', '3'),
         VideoWriter.FourCC('I', '4', '2', '0')
     ];
